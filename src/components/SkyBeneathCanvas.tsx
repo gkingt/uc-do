@@ -19,6 +19,27 @@ interface Ripple {
   hitStarDot: boolean;
 }
 
+interface WakePoint {
+  x: number;
+  y: number;
+  bornAt: number;
+  duration: number;
+  radius: number;
+  phase: number;
+  intensity: number;
+}
+
+interface WaterSpark {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  bornAt: number;
+  duration: number;
+  size: number;
+  warm: boolean;
+}
+
 interface ShootingStar {
   startU: number;
   startV: number;
@@ -64,12 +85,18 @@ const MOBILE_SHORE_UV: readonly [number, number][] = [
 ];
 
 const MAX_ACTIVE_RIPPLES = 9;
+const MAX_WAKE_POINTS = 30;
+const MAX_WATER_SPARKS = 24;
 const ELLIPSE_Y_RATIO = 0.34;
 const MAX_MAIN_PIXELS = 3_686_400; // ~2560x1440 RGBA pixel budget cap
 const MAX_REVEAL_PIXELS = 1_440_000;
 
 function clamp(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, val));
+}
+
+function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
 }
 
 function computeCoverRect(
@@ -234,7 +261,6 @@ function buildWordmarkPlate(targetWidthCss: number, maxCanvasWidthCss: number): 
       }
     };
 
-    // Subtle watery silver-blue gradient so letters breathe with the dark reflection
     const fillGrad = oCtx.createLinearGradient(0, baselineY - fontSize * 0.65, 0, baselineY + 8);
     fillGrad.addColorStop(0, '#D4E8F5');
     fillGrad.addColorStop(0.6, '#C5DDEE');
@@ -286,7 +312,7 @@ function buildWordmarkPlate(targetWidthCss: number, maxCanvasWidthCss: number): 
 
 /**
  * Draws a broken, organic moonlit water ripple ring using tapered arc segments
- * (instead of a uniform closed glowing disc outline) so ripples feel genuinely liquid.
+ * so ripples feel genuinely liquid rather than flat glowing discs.
  */
 function drawOrganicWaterArcs(
   ctx: CanvasRenderingContext2D,
@@ -438,10 +464,88 @@ function drawMapleLeaf(
   ctx.restore();
 }
 
+/**
+ * Draws the custom dual-world cinema cursor:
+ * - Above water (twilight courtyard): a warm floating ivory dusk firefly speck & delicate ring
+ * - On water (starry puddle): morphs smoothly into a cool starlight center dot + perspective
+ *   elliptical water-touch meniscus ring that expands softly on press.
+ */
+function drawCinemaCursor(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  ringX: number,
+  ringY: number,
+  opacity: number,
+  waterBlend: number,
+  pressed: number,
+  timeSec: number,
+  reducedMotion: boolean
+): void {
+  if (opacity <= 0.01) return;
+
+  const breath = reducedMotion ? 0.5 : 0.5 + 0.5 * Math.sin(timeSec * 2.2);
+  const pressExpand = 1 + pressed * 0.24;
+
+  const rx = lerp(11.5, 17.5, waterBlend) * (1 + breath * 0.07) * pressExpand;
+  const ry = lerp(11.5, 6.6, waterBlend) * (1 + breath * 0.07) * pressExpand;
+
+  const rCol = Math.round(lerp(255, 188, waterBlend));
+  const gCol = Math.round(lerp(236, 238, waterBlend));
+  const bCol = Math.round(lerp(196, 250, waterBlend));
+
+  ctx.save();
+  ctx.globalCompositeOperation = 'screen';
+
+  const auraR = lerp(18, 26, waterBlend) * pressExpand;
+  const aura = ctx.createRadialGradient(x, y, 0, x, y, auraR);
+  aura.addColorStop(0, `rgba(${rCol}, ${gCol}, ${bCol}, ${(0.28 * opacity).toFixed(3)})`);
+  aura.addColorStop(0.5, `rgba(${rCol}, ${gCol}, ${bCol}, ${(0.09 * opacity).toFixed(3)})`);
+  aura.addColorStop(1, `rgba(${rCol}, ${gCol}, ${bCol}, 0)`);
+  ctx.fillStyle = aura;
+  ctx.beginPath();
+  ctx.ellipse(x, y, auraR, lerp(auraR, auraR * 0.48, waterBlend), 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = `rgba(${rCol}, ${gCol}, ${bCol}, ${((0.36 + waterBlend * 0.2 + pressed * 0.16) * opacity).toFixed(3)})`;
+  ctx.lineWidth = 1.05;
+  ctx.beginPath();
+  ctx.ellipse(ringX, ringY, rx, ry, 0, 0, Math.PI * 2);
+  ctx.stroke();
+
+  if (waterBlend > 0.15) {
+    ctx.strokeStyle = `rgba(244, 198, 126, ${(0.22 * waterBlend * opacity).toFixed(3)})`;
+    ctx.lineWidth = 0.85;
+    ctx.beginPath();
+    ctx.ellipse(ringX, ringY, rx * 0.58, ry * 0.58, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  const coreR = lerp(2.2, 2.5, waterBlend) * (1 - pressed * 0.15);
+  ctx.fillStyle = `rgba(252, 250, 244, ${(0.94 * opacity).toFixed(3)})`;
+  ctx.beginPath();
+  ctx.arc(x, y, coreR, 0, Math.PI * 2);
+  ctx.fill();
+
+  const glintStrength = Math.max(waterBlend * 0.45, pressed * 0.85);
+  if (glintStrength > 0.08) {
+    const glen = (5.5 + glintStrength * 3.5) * (0.9 + breath * 0.12);
+    ctx.strokeStyle = `rgba(255, 248, 232, ${(0.55 * glintStrength * opacity).toFixed(3)})`;
+    ctx.lineWidth = 0.8;
+    ctx.beginPath();
+    ctx.moveTo(x - glen, y);
+    ctx.lineTo(x + glen, y);
+    ctx.moveTo(x, y - glen * lerp(1, 0.58, waterBlend));
+    ctx.lineTo(x, y + glen * lerp(1, 0.58, waterBlend));
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
 export const SkyBeneathCanvas = forwardRef<SkyBeneathHandle>(function SkyBeneathCanvas(_, ref) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const spawnAtRef = useRef<((x: number, y: number, fromUser: boolean) => void) | null>(null);
-  const pointerOverWaterRef = useRef(false);
 
   useImperativeHandle(ref, () => ({
     dropRippleAtCenter() {
@@ -464,6 +568,9 @@ export const SkyBeneathCanvas = forwardRef<SkyBeneathHandle>(function SkyBeneath
     const reducedMotionMq = window.matchMedia('(prefers-reduced-motion: reduce)');
     let reducedMotion = reducedMotionMq.matches;
 
+    const finePointerMq = window.matchMedia('(pointer: fine)');
+    let hasFinePointer = finePointerMq.matches;
+
     let viewW = window.innerWidth;
     let viewH = window.innerHeight;
     let dpr = 1;
@@ -471,20 +578,35 @@ export const SkyBeneathCanvas = forwardRef<SkyBeneathHandle>(function SkyBeneath
     let lastPortrait = viewW / Math.max(1, viewH) < 0.92;
 
     const ripples: Ripple[] = [];
+    const wakePoints: WakePoint[] = [];
+    const waterSparks: WaterSpark[] = [];
     const stars: ShootingStar[] = [];
     const delayedTimers = new Set<number>();
 
-    // Offscreen water-embedded wordmark plate rebuilt on resize & explicit webfont load
     let wordmarkPlate: WordmarkPlate | null = null;
     let wordmarkTargetW = 0;
     let starDotFlashUntil = 0;
     let introStartedAt: number | null = null;
 
-    const pointer = {
+    // Dual-world custom cursor & water glide tracker
+    const cursor = {
       x: viewW * 0.5,
-      y: viewH * 0.72,
-      active: false,
-      strength: 0,
+      y: viewH * 0.5,
+      ringX: viewW * 0.5,
+      ringY: viewH * 0.5,
+      visible: false,
+      opacity: 0,
+      inWater: false,
+      waterBlend: 0,
+      pressed: false,
+      pressAmt: 0,
+      hasSample: false,
+      lastPointerType: '',
+      lastWakeX: -999,
+      lastWakeY: -999,
+      vx: 0,
+      vy: 0,
+      pendingLeafPush: false,
     };
 
     const leafPhysics = {
@@ -519,6 +641,24 @@ export const SkyBeneathCanvas = forwardRef<SkyBeneathHandle>(function SkyBeneath
       }
     };
 
+    const updateNativeCursor = () => {
+      canvas.style.cursor = hasFinePointer && cursor.visible ? 'none' : '';
+    };
+
+    const resetPointerState = () => {
+      cursor.visible = false;
+      cursor.inWater = false;
+      cursor.pressed = false;
+      cursor.hasSample = false;
+      cursor.vx = 0;
+      cursor.vy = 0;
+      cursor.pendingLeafPush = false;
+      cursor.lastWakeX = -999;
+      cursor.lastWakeY = -999;
+      updateNativeCursor();
+      scheduleFrame();
+    };
+
     const refreshWordmarkPlate = (force = false) => {
       const isPortrait = viewW / Math.max(1, viewH) < 0.92;
       const desiredW = isPortrait
@@ -532,7 +672,6 @@ export const SkyBeneathCanvas = forwardRef<SkyBeneathHandle>(function SkyBeneath
       scheduleFrame();
     };
 
-    // Explicitly trigger webfont downloads (required when text lives in Canvas rather than visible DOM)
     if (document.fonts?.load) {
       const sampleText = `${SITE_CONFIG.domainLeft}${SITE_CONFIG.domainRight}`;
       const loads: Promise<FontFace[]>[] = [
@@ -582,9 +721,10 @@ export const SkyBeneathCanvas = forwardRef<SkyBeneathHandle>(function SkyBeneath
       if (nowPortrait !== lastPortrait) {
         lastPortrait = nowPortrait;
         ripples.length = 0;
+        wakePoints.length = 0;
+        waterSparks.length = 0;
         stars.length = 0;
-        pointer.active = false;
-        pointer.strength = 0;
+        resetPointerState();
       }
 
       refreshWordmarkPlate();
@@ -598,6 +738,8 @@ export const SkyBeneathCanvas = forwardRef<SkyBeneathHandle>(function SkyBeneath
       reducedMotion = e.matches;
       if (reducedMotion) {
         stars.length = 0;
+        wakePoints.length = 0;
+        waterSparks.length = 0;
         leafPhysics.ox = 0;
         leafPhysics.oy = 0;
         leafPhysics.vx = 0;
@@ -611,9 +753,20 @@ export const SkyBeneathCanvas = forwardRef<SkyBeneathHandle>(function SkyBeneath
     };
     reducedMotionMq.addEventListener('change', onMotionPrefChange);
 
+    const onFinePointerChange = (e: MediaQueryListEvent) => {
+      hasFinePointer = e.matches;
+      if (!hasFinePointer) {
+        cursor.opacity = 0;
+        resetPointerState();
+      }
+    };
+    finePointerMq.addEventListener('change', onFinePointerChange);
+
     const handleVisibilityChange = () => {
       if (document.hidden) {
         stopLoop();
+        cursor.opacity = 0;
+        resetPointerState();
       } else {
         waterAmbience.ensureAwake();
         lastFrameAt = performance.now();
@@ -622,6 +775,7 @@ export const SkyBeneathCanvas = forwardRef<SkyBeneathHandle>(function SkyBeneath
       }
     };
     document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('blur', resetPointerState);
 
     const getActivePlate = () => {
       const isPortraitViewport = viewW / Math.max(1, viewH) < 0.92;
@@ -647,7 +801,6 @@ export const SkyBeneathCanvas = forwardRef<SkyBeneathHandle>(function SkyBeneath
 
     const trimRipples = () => {
       while (ripples.length > MAX_ACTIVE_RIPPLES) {
-        // Always evict oldest echo ripple before ever dropping a user primary ripple
         const echoIdx = ripples.findIndex((r) => r.isEcho);
         if (echoIdx >= 0) {
           ripples.splice(echoIdx, 1);
@@ -708,28 +861,119 @@ export const SkyBeneathCanvas = forwardRef<SkyBeneathHandle>(function SkyBeneath
     };
 
     const handlePointerMove = (event: PointerEvent) => {
+      const isMouse = event.pointerType === 'mouse';
+      if (!isMouse) {
+        // Non-mouse pointer (touch / pen): hide desktop mouse cursor & reset motion sampling cleanly
+        if (cursor.visible || cursor.lastPointerType === 'mouse') {
+          cursor.lastPointerType = event.pointerType;
+          resetPointerState();
+        }
+        return;
+      }
+
       const rect = canvas.getBoundingClientRect();
       const x = event.clientX - rect.left;
       const y = event.clientY - rect.top;
+      const now = performance.now();
       const { shore, ready } = getActivePlate();
       const inWater = ready && y >= shorelineYAtX(shore, x) + 4;
 
-      pointer.x = x;
-      pointer.y = y;
-      pointer.active = inWater;
-      if (pointerOverWaterRef.current !== inWater) {
-        pointerOverWaterRef.current = inWater;
-        canvas.style.cursor = inWater ? 'pointer' : 'default';
-      }
-      if (!reducedMotion) {
+      const switchedType = cursor.lastPointerType !== '' && cursor.lastPointerType !== 'mouse';
+      cursor.lastPointerType = 'mouse';
+
+      // First sample after enter/leave/blur/type-switch: anchor coordinates cleanly with zero velocity spike
+      if (!cursor.hasSample || switchedType) {
+        cursor.x = x;
+        cursor.y = y;
+        cursor.ringX = x;
+        cursor.ringY = y;
+        cursor.vx = 0;
+        cursor.vy = 0;
+        cursor.inWater = inWater;
+        cursor.waterBlend = inWater ? 1 : 0;
+        cursor.hasSample = true;
+        cursor.pendingLeafPush = false;
+        cursor.lastWakeX = inWater ? x : -999;
+        cursor.lastWakeY = inWater ? y : -999;
+        if (hasFinePointer) {
+          cursor.visible = true;
+          updateNativeCursor();
+        }
         scheduleFrame();
+        return;
       }
+
+      if (hasFinePointer && !cursor.visible) {
+        cursor.visible = true;
+        updateNativeCursor();
+      }
+
+      const dx = x - cursor.x;
+      const dy = y - cursor.y;
+      cursor.x = x;
+      cursor.y = y;
+      cursor.vx = dx;
+      cursor.vy = dy;
+      cursor.inWater = inWater;
+
+      // Silky liquid wake trail & subtle starlight water sparkles while gliding across water
+      if (inWater && !reducedMotion) {
+        cursor.pendingLeafPush = true;
+
+        if (cursor.lastWakeX < -500) {
+          cursor.lastWakeX = x;
+          cursor.lastWakeY = y;
+        } else {
+          const moveDist = Math.hypot(x - cursor.lastWakeX, y - cursor.lastWakeY);
+          if (moveDist >= 13) {
+            const speed = clamp(moveDist / 24, 0.5, 1.5);
+            cursor.lastWakeX = x;
+            cursor.lastWakeY = y;
+
+            wakePoints.push({
+              x,
+              y,
+              bornAt: now,
+              duration: 1320 + Math.random() * 260,
+              radius: 52 + speed * 30,
+              phase: Math.random() * Math.PI * 2,
+              intensity: clamp(0.55 + speed * 0.4, 0.58, 1.0),
+            });
+            while (wakePoints.length > MAX_WAKE_POINTS) {
+              wakePoints.shift();
+            }
+
+            if (moveDist >= 14 && Math.random() < 0.72) {
+              waterSparks.push({
+                x: x + (Math.random() - 0.5) * 16,
+                y: y + (Math.random() - 0.5) * 7,
+                vx: clamp(dx * 0.16, -15, 15) + (Math.random() - 0.5) * 9,
+                vy: -(7 + Math.random() * 12),
+                bornAt: now,
+                duration: 620 + Math.random() * 380,
+                size: 1.05 + Math.random() * 1.0,
+                warm: Math.random() < 0.28,
+              });
+              while (waterSparks.length > MAX_WATER_SPARKS) {
+                waterSparks.shift();
+              }
+            }
+          }
+        }
+      } else {
+        cursor.pendingLeafPush = false;
+        cursor.lastWakeX = -999;
+        cursor.lastWakeY = -999;
+      }
+
+      scheduleFrame();
     };
 
-    const handlePointerLeave = () => {
-      pointer.active = false;
-      pointerOverWaterRef.current = false;
-      canvas.style.cursor = 'default';
+    const handlePointerUp = () => {
+      if (cursor.pressed) {
+        cursor.pressed = false;
+        scheduleFrame();
+      }
     };
 
     const handlePointerDown = (event: PointerEvent) => {
@@ -741,6 +985,22 @@ export const SkyBeneathCanvas = forwardRef<SkyBeneathHandle>(function SkyBeneath
       const y = event.clientY - rect.top;
       const { shore, ready } = getActivePlate();
       if (!ready) return;
+
+      cursor.lastPointerType = event.pointerType;
+      if (event.pointerType === 'mouse' && hasFinePointer) {
+        if (!cursor.hasSample) {
+          cursor.ringX = x;
+          cursor.ringY = y;
+          cursor.hasSample = true;
+        }
+        cursor.x = x;
+        cursor.y = y;
+        cursor.visible = true;
+        cursor.pressed = true;
+        updateNativeCursor();
+      } else {
+        resetPointerState();
+      }
 
       const shoreY = shorelineYAtX(shore, x);
       if (y >= shoreY + 2) {
@@ -773,9 +1033,11 @@ export const SkyBeneathCanvas = forwardRef<SkyBeneathHandle>(function SkyBeneath
     };
 
     canvas.addEventListener('pointermove', handlePointerMove);
-    canvas.addEventListener('pointerleave', handlePointerLeave);
+    canvas.addEventListener('pointerleave', resetPointerState);
     canvas.addEventListener('pointerdown', handlePointerDown);
     canvas.addEventListener('keydown', handleCanvasKeyDown);
+    window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerUp);
 
     function render(now: number) {
       rafId = null;
@@ -802,6 +1064,20 @@ export const SkyBeneathCanvas = forwardRef<SkyBeneathHandle>(function SkyBeneath
         ctx.restore();
         return;
       }
+
+      // Smooth cursor visual springs & world morph
+      const cursorFollow = reducedMotion ? 1 : Math.min(1, dt * 15);
+      cursor.ringX += (cursor.x - cursor.ringX) * cursorFollow;
+      cursor.ringY += (cursor.y - cursor.ringY) * cursorFollow;
+
+      const targetOpacity = hasFinePointer && cursor.visible ? 1 : 0;
+      cursor.opacity += (targetOpacity - cursor.opacity) * Math.min(1, dt * 14);
+
+      const targetWaterBlend = cursor.inWater ? 1 : 0;
+      cursor.waterBlend += (targetWaterBlend - cursor.waterBlend) * Math.min(1, dt * 12);
+
+      const targetPress = cursor.pressed ? 1 : 0;
+      cursor.pressAmt += (targetPress - cursor.pressAmt) * Math.min(1, dt * 18);
 
       // 2. Quiet upper-world atmosphere (lantern breathing glow + 3 sparse twilight motes)
       if (!reducedMotion) {
@@ -834,17 +1110,25 @@ export const SkyBeneathCanvas = forwardRef<SkyBeneathHandle>(function SkyBeneath
         }
       }
 
-      const targetStrength = pointer.active && !reducedMotion ? 1 : 0;
-      pointer.strength += (targetStrength - pointer.strength) * Math.min(1, dt * 6);
-
       if (!reducedMotion && now >= nextStarAt) {
         spawnWaterShootingStar(now, isMobilePlate);
         nextStarAt = now + 9000 + Math.random() * 6500;
       }
 
+      // Prune expired ripples, wake points, sparkles & stars
       for (let i = ripples.length - 1; i >= 0; i -= 1) {
         if (now - ripples[i].bornAt >= ripples[i].duration) {
           ripples.splice(i, 1);
+        }
+      }
+      for (let i = wakePoints.length - 1; i >= 0; i -= 1) {
+        if (now - wakePoints[i].bornAt >= wakePoints[i].duration) {
+          wakePoints.splice(i, 1);
+        }
+      }
+      for (let i = waterSparks.length - 1; i >= 0; i -= 1) {
+        if (now - waterSparks[i].bornAt >= waterSparks[i].duration) {
+          waterSparks.splice(i, 1);
         }
       }
       for (let i = stars.length - 1; i >= 0; i -= 1) {
@@ -853,22 +1137,41 @@ export const SkyBeneathCanvas = forwardRef<SkyBeneathHandle>(function SkyBeneath
         }
       }
 
-      // Queue any echo ripples spawned during this frame so we never mutate `ripples` mid-iteration
+      // Precompute active wake metrics once per frame for reuse across reveal, wordmark & trail layers
+      const activeWakes = wakePoints.map((wp) => {
+        const t = clamp((now - wp.bornAt) / wp.duration, 0, 1);
+        const eased = 1 - Math.pow(1 - t, 2.2);
+        const fade = Math.pow(1 - t, 1.45) * wp.intensity;
+        return {
+          x: wp.x,
+          y: wp.y,
+          t,
+          eased,
+          fade,
+          radius: wp.radius,
+          phase: wp.phase,
+          intensity: wp.intensity,
+        };
+      });
+
       const pendingEchoes: Array<{ x: number; y: number }> = [];
 
       // 3. Puddle-clipped interactive optical layer
       ctx.save();
       clipPuddleRegion(ctx, shore, viewW, viewH);
 
-      // 3a. Daytime sky reflection revealed inside expanding primary ripple wavebands
+      // 3a. Daytime sky reflection revealed inside expanding primary ripples + silky water-glide wake
       const hasDaySky = daySkyImg.complete && daySkyImg.naturalWidth > 0;
       const hasPrimaryRipples = ripples.some((r) => !r.isEcho);
-      if (rCtx && hasDaySky && (hasPrimaryRipples || pointer.strength > 0.03)) {
+      const hasWaterHover = !reducedMotion && cursor.waterBlend > 0.03 && cursor.opacity > 0.03;
+
+      if (rCtx && hasDaySky && (hasPrimaryRipples || activeWakes.length > 0 || hasWaterHover)) {
         rCtx.save();
         rCtx.setTransform(revealScale, 0, 0, revealScale, 0, 0);
         rCtx.globalCompositeOperation = 'source-over';
         rCtx.clearRect(0, 0, viewW, viewH);
 
+        // Primary click ripples
         for (const rp of ripples) {
           if (rp.isEcho) continue;
           const t = clamp((now - rp.bornAt) / rp.duration, 0, 1);
@@ -903,13 +1206,32 @@ export const SkyBeneathCanvas = forwardRef<SkyBeneathHandle>(function SkyBeneath
           rCtx.restore();
         }
 
-        if (pointer.strength > 0.03) {
+        // Silky fleeting daytime shimmer ribbon along mouse water-glide wake
+        for (const wp of activeWakes) {
+          const r = wp.radius * (0.48 + wp.eased * 0.8);
           rCtx.save();
-          rCtx.translate(pointer.x, pointer.y);
+          rCtx.translate(wp.x, wp.y);
           rCtx.scale(1, ELLIPSE_Y_RATIO);
-          const hoverR = 64;
+          const wGrad = rCtx.createRadialGradient(0, 0, 0, 0, 0, r);
+          wGrad.addColorStop(0, `rgba(255, 255, 255, ${(0.52 * wp.fade).toFixed(3)})`);
+          wGrad.addColorStop(0.55, `rgba(255, 255, 255, ${(0.28 * wp.fade).toFixed(3)})`);
+          wGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+          rCtx.fillStyle = wGrad;
+          rCtx.beginPath();
+          rCtx.arc(0, 0, r, 0, Math.PI * 2);
+          rCtx.fill();
+          rCtx.restore();
+        }
+
+        // Calm resting daytime glint right under hovered pointer on water
+        if (hasWaterHover) {
+          const hoverStr = cursor.waterBlend * cursor.opacity;
+          rCtx.save();
+          rCtx.translate(cursor.ringX, cursor.ringY);
+          rCtx.scale(1, ELLIPSE_Y_RATIO);
+          const hoverR = 76;
           const hGrad = rCtx.createRadialGradient(0, 0, 0, 0, 0, hoverR);
-          hGrad.addColorStop(0, `rgba(255, 255, 255, ${(0.15 * pointer.strength).toFixed(3)})`);
+          hGrad.addColorStop(0, `rgba(255, 255, 255, ${(0.28 * hoverStr).toFixed(3)})`);
           hGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
           rCtx.fillStyle = hGrad;
           rCtx.beginPath();
@@ -953,8 +1275,6 @@ export const SkyBeneathCanvas = forwardRef<SkyBeneathHandle>(function SkyBeneath
       }
 
       // 3b. Water-embedded "uc.do" starlight reflection ("星落成字")
-      //     Uses 2D grid slicing (horizontal strips × 4 columns) so even ripples starting
-      //     directly inside the wordmark refract outward cleanly across individual letters.
       if (wordmarkPlate) {
         const isPortraitView = viewW / Math.max(1, viewH) < 0.92;
         const compressY = isPortraitView ? 0.8 : 0.72;
@@ -983,14 +1303,12 @@ export const SkyBeneathCanvas = forwardRef<SkyBeneathHandle>(function SkyBeneath
           ? 1
           : clamp((now - introStartedAt - 180) / 1400, 0, 1);
 
-        // Fallen golden star-dot world coordinate in the water plane
         const dotV = wordmarkPlate.dotRatioY;
         const dotRowScaleX = topNarrowFactor + (1 - topNarrowFactor) * dotV;
         const dotBaseX =
           wordCenterX + (wordmarkPlate.dotRatioX - 0.5) * drawnW * dotRowScaleX;
         const dotBaseY = wordTopY + dotV * drawnH;
 
-        // Radius-crossing detection so direct clicks on the star dot OR passing waves both trigger cleanly
         for (const rp of ripples) {
           if (rp.isEcho || rp.hitStarDot) continue;
           const t = clamp((now - rp.bornAt) / rp.duration, 0, 1);
@@ -1076,14 +1394,14 @@ export const SkyBeneathCanvas = forwardRef<SkyBeneathHandle>(function SkyBeneath
               }
             }
 
-            if (pointer.strength > 0.03) {
-              const pDist = Math.hypot(
-                pointer.x - sampleX,
-                (pointer.y - destY) / ELLIPSE_Y_RATIO
-              );
-              if (pDist < 88) {
-                const pEnv = (1 - pDist / 88) * pointer.strength;
-                offsetX += Math.sin(timeSec * 3.6 + vMid * 10) * 1.0 * pEnv;
+            // Gentle liquid refraction when mouse water-glide wake brushes across uc.do
+            for (const wp of activeWakes) {
+              const wRange = wp.radius * 1.15;
+              const wDist = Math.hypot(sampleX - wp.x, (destY - wp.y) / ELLIPSE_Y_RATIO);
+              if (wDist < wRange) {
+                const wEnv = (1 - wDist / wRange) * wp.fade;
+                offsetX += Math.sin(timeSec * 4.8 + vMid * 12 + wp.phase) * 1.65 * ampScale * wEnv;
+                offsetY += Math.cos(timeSec * 4.2 + u0 * 6 + wp.phase) * 1.05 * ampScale * wEnv;
               }
             }
 
@@ -1102,7 +1420,7 @@ export const SkyBeneathCanvas = forwardRef<SkyBeneathHandle>(function SkyBeneath
           }
         }
 
-        // Draw the refined fallen golden star-dot (".") between "uc" and "do"
+        // Fallen golden star-dot (".") between "uc" and "do"
         let dotDx = reducedMotion ? 0 : Math.sin(timeSec * 1.15 + dotV * 5.6 + 1.1) * 0.28;
         let dotDy = 0;
         let dotDayDim = 1;
@@ -1131,7 +1449,6 @@ export const SkyBeneathCanvas = forwardRef<SkyBeneathHandle>(function SkyBeneath
         const finalDotX = dotBaseX + dotDx;
         const finalDotY = dotBaseY + dotDy;
 
-        // Tight, star-like amber aura (restrained at rest, blossoms gently for 340ms on ripple hit)
         const haloR = dotR * (2.7 + starBreath * 0.45 + flashProgress * 3.2);
         const dotGlow = ctx.createRadialGradient(
           finalDotX,
@@ -1157,7 +1474,6 @@ export const SkyBeneathCanvas = forwardRef<SkyBeneathHandle>(function SkyBeneath
         ctx.ellipse(finalDotX, finalDotY, haloR, haloR * 0.72, 0, 0, Math.PI * 2);
         ctx.fill();
 
-        // Crisp glowing amber star point
         ctx.fillStyle = flashProgress > 0.12 ? '#FFF5DA' : '#F4BC68';
         ctx.globalAlpha = clamp(
           (0.84 + starBreath * 0.08 + flashProgress * 0.16) * introAlpha * dotDayDim,
@@ -1176,7 +1492,6 @@ export const SkyBeneathCanvas = forwardRef<SkyBeneathHandle>(function SkyBeneath
         );
         ctx.fill();
 
-        // Whisper-delicate 4-point star glint only during ripple impact flash
         if (flashProgress > 0.05) {
           const glintLen = dotR * (3.4 * flashProgress);
           ctx.strokeStyle = `rgba(255, 244, 214, ${(0.75 * flashProgress * introAlpha).toFixed(3)})`;
@@ -1192,31 +1507,94 @@ export const SkyBeneathCanvas = forwardRef<SkyBeneathHandle>(function SkyBeneath
         ctx.restore();
       }
 
-      // 3c. Subtle horizontal moonlight refraction lines under hovering cursor
-      if (pointer.strength > 0.03) {
+      // 3c. Silky water-glide wake ribbon, shimmering trail arcs & crystalline starlight specks
+      if (!reducedMotion && activeWakes.length > 0) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'screen';
+
+        if (activeWakes.length >= 2) {
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          for (let i = 1; i < activeWakes.length; i += 1) {
+            const p0 = activeWakes[i - 1];
+            const p1 = activeWakes[i];
+            if (Math.hypot(p1.x - p0.x, p1.y - p0.y) > 105) continue;
+            const alpha = Math.pow(1 - p1.t, 1.65) * 0.36 * p1.intensity;
+            if (alpha <= 0.008) continue;
+
+            ctx.strokeStyle = `rgba(205, 242, 255, ${alpha.toFixed(3)})`;
+            ctx.lineWidth = 2.8 * (1 - p1.t) + 0.7;
+            ctx.beginPath();
+            ctx.moveTo(p0.x, p0.y);
+            ctx.lineTo(p1.x, p1.y);
+            ctx.stroke();
+          }
+        }
+
+        // Expanding broken shimmer arcs shed along the glide path
+        for (let i = 0; i < activeWakes.length; i += 2) {
+          const wp = activeWakes[i];
+          const rx = wp.radius * (0.34 + wp.eased * 0.9);
+          drawOrganicWaterArcs(
+            ctx,
+            wp.x,
+            wp.y,
+            rx,
+            rx * ELLIPSE_Y_RATIO,
+            0.36 * wp.fade,
+            1.05,
+            '200, 240, 252',
+            wp.phase + wp.t * 0.65,
+            3
+          );
+        }
+
+        ctx.restore();
+      }
+
+      // Whisper-soft moonlight refraction bars under resting cursor on water
+      if (hasWaterHover) {
+        const hoverStr = cursor.waterBlend * cursor.opacity;
         ctx.save();
         for (let i = -2; i <= 2; i += 1) {
-          const offsetY = i * 7;
+          const offsetY = i * 6.5;
           const waveX = Math.sin(timeSec * 3.1 + i * 1.4) * 5;
-          const span = (44 - Math.abs(i) * 10) * pointer.strength;
+          const span = (42 - Math.abs(i) * 9) * hoverStr;
           const lineGrad = ctx.createLinearGradient(
-            pointer.x - span + waveX,
-            pointer.y + offsetY,
-            pointer.x + span + waveX,
-            pointer.y + offsetY
+            cursor.ringX - span + waveX,
+            cursor.ringY + offsetY,
+            cursor.ringX + span + waveX,
+            cursor.ringY + offsetY
           );
           lineGrad.addColorStop(0, 'rgba(165, 220, 229, 0)');
-          lineGrad.addColorStop(
-            0.5,
-            `rgba(190, 236, 246, ${(0.13 * pointer.strength).toFixed(3)})`
-          );
+          lineGrad.addColorStop(0.5, `rgba(195, 238, 250, ${(0.18 * hoverStr).toFixed(3)})`);
           lineGrad.addColorStop(1, 'rgba(165, 220, 229, 0)');
           ctx.strokeStyle = lineGrad;
           ctx.lineWidth = 1;
           ctx.beginPath();
-          ctx.moveTo(pointer.x - span + waveX, pointer.y + offsetY);
-          ctx.lineTo(pointer.x + span + waveX, pointer.y + offsetY);
+          ctx.moveTo(cursor.ringX - span + waveX, cursor.ringY + offsetY);
+          ctx.lineTo(cursor.ringX + span + waveX, cursor.ringY + offsetY);
           ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // Sparse crystalline starlight mist sparkles lifted by brisk water glides
+      if (!reducedMotion && waterSparks.length > 0) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'screen';
+        for (const sp of waterSparks) {
+          const t = clamp((now - sp.bornAt) / sp.duration, 0, 1);
+          const ageSec = (now - sp.bornAt) * 0.001;
+          const sx = sp.x + sp.vx * ageSec * (1 - t * 0.45);
+          const sy = sp.y + sp.vy * ageSec * (1 - t * 0.35);
+          const alpha = (t < 0.2 ? t / 0.2 : Math.pow(1 - t, 1.3)) * 0.86;
+
+          const rgb = sp.warm ? '252, 220, 156' : '216, 248, 255';
+          ctx.fillStyle = `rgba(${rgb}, ${alpha.toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(sx, sy, sp.size, 0, Math.PI * 2);
+          ctx.fill();
         }
         ctx.restore();
       }
@@ -1263,7 +1641,7 @@ export const SkyBeneathCanvas = forwardRef<SkyBeneathHandle>(function SkyBeneath
         ctx.restore();
       }
 
-      // 3e. Organic broken specular ripple arcs (softer & naturally discontinuous water light)
+      // 3e. Organic broken specular ripple arcs
       for (const rp of ripples) {
         const t = clamp((now - rp.bornAt) / rp.duration, 0, 1);
         const eased = 1 - Math.pow(1 - t, 2.7);
@@ -1334,7 +1712,6 @@ export const SkyBeneathCanvas = forwardRef<SkyBeneathHandle>(function SkyBeneath
         rp.prevRadius = radius;
       }
 
-      // Enqueue any echo ripples collected during this frame safely outside the loops
       for (const echo of pendingEchoes) {
         spawnRipple(echo.x, echo.y, false, true);
       }
@@ -1377,6 +1754,21 @@ export const SkyBeneathCanvas = forwardRef<SkyBeneathHandle>(function SkyBeneath
           }
         }
 
+        // Single-consume wake impulse per pointer move (frame-rate independent on 60Hz & 144Hz!)
+        if (cursor.pendingLeafPush) {
+          cursor.pendingLeafPush = false;
+          const dx = leafAnchorX + leafPhysics.ox - cursor.x;
+          const dy = (leafAnchorY + leafPhysics.oy - cursor.y) / ELLIPSE_Y_RATIO;
+          const dist = Math.hypot(dx, dy);
+          if (dist < 82 && dist > 6) {
+            const speed = Math.min(34, Math.hypot(cursor.vx, cursor.vy));
+            const push = (1 - dist / 82) * speed * 0.65;
+            leafPhysics.vx += (dx / dist) * push;
+            leafPhysics.vy += (dy / dist) * push * ELLIPSE_Y_RATIO;
+            leafPhysics.vRot += clamp(cursor.vx * 0.012, -0.18, 0.18);
+          }
+        }
+
         const springK = 2.6;
         const damping = 3.2;
         leafPhysics.vx += (-leafPhysics.ox * springK - leafPhysics.vx * damping) * dt;
@@ -1402,9 +1794,40 @@ export const SkyBeneathCanvas = forwardRef<SkyBeneathHandle>(function SkyBeneath
       );
 
       ctx.restore(); // End puddle clip
+
+      // 4. Custom dual-world cinema cursor (desktop fine pointer only)
+      if (hasFinePointer && cursor.opacity > 0.01) {
+        drawCinemaCursor(
+          ctx,
+          cursor.x,
+          cursor.y,
+          cursor.ringX,
+          cursor.ringY,
+          cursor.opacity,
+          cursor.waterBlend,
+          cursor.pressAmt,
+          timeSec,
+          reducedMotion
+        );
+      }
+
       ctx.restore(); // End DPR transform
 
-      if (!reducedMotion || ripples.length > 0 || starDotFlashUntil > now) {
+      const cursorAnimating =
+        hasFinePointer &&
+        (Math.abs(cursor.opacity - targetOpacity) > 0.01 ||
+          Math.abs(cursor.waterBlend - targetWaterBlend) > 0.01 ||
+          Math.abs(cursor.pressAmt - targetPress) > 0.01 ||
+          Math.hypot(cursor.x - cursor.ringX, cursor.y - cursor.ringY) > 0.3);
+
+      if (
+        !reducedMotion ||
+        ripples.length > 0 ||
+        wakePoints.length > 0 ||
+        waterSparks.length > 0 ||
+        starDotFlashUntil > now ||
+        cursorAnimating
+      ) {
         scheduleFrame();
       }
     }
@@ -1414,13 +1837,18 @@ export const SkyBeneathCanvas = forwardRef<SkyBeneathHandle>(function SkyBeneath
     return () => {
       disposed = true;
       stopLoop();
+      canvas.style.cursor = '';
       window.removeEventListener('resize', resize);
       reducedMotionMq.removeEventListener('change', onMotionPrefChange);
+      finePointerMq.removeEventListener('change', onFinePointerChange);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('blur', resetPointerState);
       canvas.removeEventListener('pointermove', handlePointerMove);
-      canvas.removeEventListener('pointerleave', handlePointerLeave);
+      canvas.removeEventListener('pointerleave', resetPointerState);
       canvas.removeEventListener('pointerdown', handlePointerDown);
       canvas.removeEventListener('keydown', handleCanvasKeyDown);
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerUp);
       for (const id of delayedTimers) {
         window.clearTimeout(id);
       }

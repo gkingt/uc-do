@@ -61,7 +61,7 @@ export function App() {
         onClick={toggleSound}
         aria-pressed={soundOn}
         aria-label={soundOn ? '关闭环境风声与水滴声' : '开启环境风声与水滴声'}
-        className="fixed top-[max(1.25rem,calc(env(safe-area-inset-top)+0.75rem))] right-[max(1.25rem,calc(env(safe-area-inset-right)+0.75rem))] z-10 flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-[#07121c]/30 text-[#eef5fa]/70 backdrop-blur-[2px] transition-all duration-300 hover:border-white/35 hover:bg-[#07121c]/50 hover:text-[#eef5fa] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#e8ad55]"
+        className="fixed top-[max(1.25rem,calc(env(safe-area-inset-top)+0.75rem))] right-[max(1.25rem,calc(env(safe-area-inset-right)+0.75rem))] z-10 flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border border-white/15 bg-[#07121c]/30 text-[#eef5fa]/70 backdrop-blur-[2px] transition-all duration-300 hover:border-white/35 hover:bg-[#07121c]/50 hover:text-[#eef5fa] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#e8ad55]"
       >
         {soundOn ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
       </button>
