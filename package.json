@@ -9,7 +9,7 @@
     "preview": "vite preview",
     "typecheck": "tsc -b --noEmit",
     "lint": "eslint . --max-warnings 0",
-    "cf:deploy": "npm run build && wrangler pages deploy dist --project-name uc-do"
+    "cf:deploy": "npm run build && wrangler deploy"
   },
   "dependencies": {
     "lucide-react": "^0.469.0",
